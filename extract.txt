@@ -1,0 +1,91 @@
+Extraction Instructions & Script for "The chart without a CSV"
+================================================================
+
+Do NOT include sign-in links, quiz tokens, or student emails in any published file.
+
+Method
+------
+1. Open the personalized Revenue Observatory chart page from the GA6 Question 2 link in an authenticated browser session.
+2. Record the assignment ID shown on the page.
+3. For each quarter in the "Date range (zoom)" control (D01-D04, D05-D08, D09-D12):
+   - Select each date button (D01 through D12).
+   - Wait for the live status region to update to "Dxx · USD".
+   - Capture the crisp 96x33 data:image/png;base64 digit bitmap from the <img alt="Exact revenue shown in digits"> element (and optionally a screenshot to cross-check against the plotted canvas position).
+4. Decode every 96x33 PNG bitmap deterministically using the Python script below (each digit is rendered as an exact 3x3-pixel-scaled bitmap on a 7-row grid with zero anti-aliasing distortion).
+5. Verify that every decoded digit matches the exact glyph template across all 12 images with zero conflicts, and sanity-check each value against the dot position on the 0k-100k Y-axis.
+6. Write report.json with {"assignment": "<ID>", "values": {"D01": <int>, ..., "D12": <int>}}, along with README.md and this extract.txt file, in the same commit on a public GitHub repository.
+7. Submit the public GitHub permalink to report.json using the full 40-character commit SHA (not a branch name).
+
+Deterministic Decoder Script (Python 3 + Pillow)
+------------------------------------------------
+```python
+import base64
+import io
+import json
+from PIL import Image
+
+# Exact 5x7 (or 3x7 for digit '1') templates derived from the 3x3-scaled 96x33 PNG bitmaps
+GLYPH_TEMPLATES = {
+    ".###.\n#...#\n#..##\n#.#.#\n##..#\n#...#\n.###.": "0",
+    ".#.\n##.\n.#.\n.#.\n.#.\n.#.\n###": "1",
+    ".###.\n#...#\n....#\n...#.\n..#..\n.#...\n#####": "2",
+    "####.\n....#\n....#\n.###.\n....#\n....#\n####.": "3",
+    "...#.\n..##.\n.#.#.\n#..#.\n#####\n...#.\n...#.": "4",
+    "#####\n#....\n#....\n####.\n....#\n....#\n####.": "5",
+    ".###.\n#....\n#....\n####.\n#...#\n#...#\n.###.": "6",
+    "#####\n....#\n...#.\n..#..\n.#...\n.#...\n.#...": "7",
+    ".###.\n#...#\n#...#\n.###.\n#...#\n#...#\n.###.": "8",
+    ".###.\n#...#\n#...#\n.####\n....#\n....#\n.###.": "9",
+}
+
+def decode_digit_png(data_uri_or_b64: str) -> int:
+    b64 = data_uri_or_b64.split(",", 1)[-1]
+    im = Image.open(io.BytesIO(base64.b64decode(b64))).convert("L")
+    w, h = im.size
+    grid = [[1 if im.getpixel((x, y)) < 128 else 0 for x in range(w)] for y in range(h)]
+    ys = [y for y in range(h) if any(grid[y])]
+    y0, y1 = min(ys), max(ys) + 1
+    assert (y1 - y0) == 21, f"Unexpected glyph height: {y1 - y0}"
+
+    col_on = [any(grid[y][x] for y in range(y0, y1)) for x in range(w)]
+    runs = []
+    x = 0
+    while x < w:
+        if col_on[x]:
+            start = x
+            while x < w and col_on[x]:
+                x += 1
+            runs.append((start, x))
+        else:
+            x += 1
+
+    digits = []
+    for start, end in runs:
+        assert (end - start) % 3 == 0, f"Unexpected glyph width: {end - start}"
+        dw = (end - start) // 3
+        rows = []
+        for ry in range(7):
+            row = ""
+            for rx in range(dw):
+                block = [
+                    grid[y0 + ry * 3 + dy][start + rx * 3 + dx]
+                    for dy in range(3)
+                    for dx in range(3)
+                ]
+                assert all(v == block[0] for v in block), "Non-uniform 3x3 block"
+                row += "#" if block[0] else "."
+            rows.append(row)
+        glyph = "\n".join(rows)
+        if glyph not in GLYPH_TEMPLATES:
+            raise ValueError(f"Unrecognized glyph:\n{glyph}")
+        digits.append(GLYPH_TEMPLATES[glyph])
+    return int("".join(digits))
+
+# Example usage:
+# images = {"D01": "data:image/png;base64,...", ..., "D12": "data:image/png;base64,..."}
+# report = {
+#     "assignment": "7df9425c9c70497fcf2d6f20",
+#     "values": {date_code: decode_digit_png(uri) for date_code, uri in images.items()},
+# }
+# print(json.dumps(report, indent=2))
+```
